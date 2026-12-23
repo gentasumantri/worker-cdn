@@ -1,6 +1,6 @@
 import { bindings, defineConfig } from "cf/config"
 
-const fromShell = (name: string) => {
+const fromBuildEnv = (name: string) => {
   const value = process.env[name]
   return value ? bindings.text(value) : undefined
 }
@@ -13,11 +13,11 @@ export default defineConfig({
     workersDev: false,
     previewUrls: false,
     env: {
-      STORAGE_ACCESS_KEY_ID: fromShell("STORAGE_ACCESS_KEY_ID"),
-      STORAGE_REGION: fromShell("STORAGE_REGION"),
-      STORAGE_HOSTNAME: fromShell("STORAGE_HOSTNAME"),
-      PUBLIC_PATH_PREFIX: fromShell("PUBLIC_PATH_PREFIX"),
-      PUBLIC_CACHE_TTL: fromShell("PUBLIC_CACHE_TTL"),
+      STORAGE_ACCESS_KEY_ID: fromBuildEnv("STORAGE_ACCESS_KEY_ID"),
+      STORAGE_REGION: fromBuildEnv("STORAGE_REGION"),
+      STORAGE_HOSTNAME: fromBuildEnv("STORAGE_HOSTNAME"),
+      PUBLIC_PATH_PREFIX: fromBuildEnv("PUBLIC_PATH_PREFIX"),
+      PUBLIC_CACHE_TTL: fromBuildEnv("PUBLIC_CACHE_TTL"),
       STORAGE_SECRET_ACCESS_KEY: process.env.PUBLIC_PATH_PREFIX ? bindings.secret() : undefined,
     },
     observability: {
