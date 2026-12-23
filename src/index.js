@@ -76,17 +76,10 @@ async function servePublic(upstreamUrl, env) {
   const signed = await aws.sign(upstreamUrl, { method: "GET" })
 
   const ttl = Number(env.PUBLIC_CACHE_TTL ?? 86400)
+  // Public keys never change content, so a success is cached for the full TTL whatever the bucket
+  // sends. Errors (a missing file, a bucket cap) are never cached, at the edge or in the browser.
   const response = await fetch(signed, {
-    cf: { cacheTtl: ttl, cacheEverything: true },
+    cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": ttl, "300-599": -1 } },
   })
-
-  // Force consistent edge caching regardless of upstream Cache-Control.
-  const headers = new Headers(response.headers)
-  headers.set("Cache-Control", `public, max-age=${ttl}, immutable`)
-  headers.set("X-Content-Type-Options", "nosniff")
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  })
+  return withSecurityHeaders(response, response.ok ? `public, max-age=${ttl}, immutable` : "no-store")
 }
