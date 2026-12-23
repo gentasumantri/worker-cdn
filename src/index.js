@@ -17,7 +17,6 @@ export default {
     }
 
     const url = new URL(request.url)
-    const upstreamUrl = `https://${env.STORAGE_HOSTNAME}${url.pathname}${url.search}`
 
     // PUBLIC_PATH_PREFIX selects what gets edge-signed and cached:
     //   "<prefix>" : only /<prefix>/* is public, rest goes to passthrough
@@ -30,8 +29,11 @@ export default {
       if (!isFilePath(url.pathname)) {
         return new Response("Not Found", { status: 404 })
       }
-      return servePublic(upstreamUrl, env)
+      // The query is dropped so `?x=1`, `?x=2` and the bare path share one cached copy.
+      return servePublic(`https://${env.STORAGE_HOSTNAME}${url.pathname}`, env)
     }
+
+    const upstreamUrl = `https://${env.STORAGE_HOSTNAME}${url.pathname}${url.search}`
 
     // A cached copy must never outlive its signature, otherwise expired links keep working at the edge
     // whatever Cache-Control the bucket sends. Unsigned, expired, and error responses are never cached.
