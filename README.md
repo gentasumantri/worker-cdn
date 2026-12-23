@@ -6,7 +6,8 @@ transparent passthrough for app-issued presigned URLs. Works with any SigV4-comp
 ## How it works
 
 - **Public prefix** (set via `PUBLIC_PATH_PREFIX`): Worker holds a read-only key, signs `GET` at the edge, response
-  cached at Cloudflare.
+  cached at Cloudflare. The query string is ignored, so `?x=1` cannot skip the cache. Successful responses carry
+  `Cache-Control: public, max-age=<PUBLIC_CACHE_TTL>, immutable`; error responses are never cached (`no-store`).
 - **Everything else**: passthrough. App server authorizes per-user, presigns against the upstream bucket, Worker
   forwards as-is. The bucket validates the signature. Successful responses are cached at the edge (and in the browser)
   only until the signature expires, computed from `X-Amz-Date` + `X-Amz-Expires`, so an expired link never keeps working

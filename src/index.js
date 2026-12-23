@@ -17,7 +17,6 @@ export default {
     }
 
     const url = new URL(request.url)
-    const upstreamUrl = `https://${env.STORAGE_HOSTNAME}${url.pathname}${url.search}`
 
     // PUBLIC_PATH_PREFIX selects what gets edge-signed and cached:
     //   "<prefix>" : only /<prefix>/* is public, rest goes to passthrough
@@ -30,8 +29,11 @@ export default {
       if (!isFilePath(url.pathname)) {
         return new Response("Not Found", { status: 404 })
       }
-      return servePublic(upstreamUrl, env)
+      // The query is dropped so `?x=1`, `?x=2` and the bare path share one cached copy.
+      return servePublic(`https://${env.STORAGE_HOSTNAME}${url.pathname}`, env)
     }
+
+    const upstreamUrl = `https://${env.STORAGE_HOSTNAME}${url.pathname}${url.search}`
 
     // A cached copy must never outlive its signature, otherwise expired links keep working at the edge
     // whatever Cache-Control the bucket sends. Unsigned, expired, and error responses are never cached.
@@ -74,17 +76,10 @@ async function servePublic(upstreamUrl, env) {
   const signed = await aws.sign(upstreamUrl, { method: "GET" })
 
   const ttl = Number(env.PUBLIC_CACHE_TTL ?? 86400)
+  // Public keys never change content, so a success is cached for the full TTL whatever the bucket
+  // sends. Errors (a missing file, a bucket cap) are never cached, at the edge or in the browser.
   const response = await fetch(signed, {
-    cf: { cacheTtl: ttl, cacheEverything: true },
+    cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": ttl, "300-599": -1 } },
   })
-
-  // Force consistent edge caching regardless of upstream Cache-Control.
-  const headers = new Headers(response.headers)
-  headers.set("Cache-Control", `public, max-age=${ttl}, immutable`)
-  headers.set("X-Content-Type-Options", "nosniff")
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  })
+  return withSecurityHeaders(response, response.ok ? `public, max-age=${ttl}, immutable` : "no-store")
 }
