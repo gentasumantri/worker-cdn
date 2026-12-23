@@ -74,9 +74,10 @@ npm install
 set -a; . ../cdn-stg.env; set +a; npm run deploy
 ```
 
-`cloudflare.config.ts` reads the Worker name and vars from the shell. `WORKER_NAME` defaults to `worker-cdn-s3`. Each
-deploy replaces all vars with the ones in the file: a var missing from the file is removed from the Worker, and vars set
-in the dashboard are wiped. Secrets survive deploys. The env file holds no secrets, so it can be committed.
+`cloudflare.config.ts` runs only at build time. It reads the Worker name and vars from the build environment (your shell
+for a manual deploy, the build variables for Workers Builds). `WORKER_NAME` defaults to `worker-cdn-s3`. Each deploy
+replaces all vars with the ones in the file: a var missing from the file is removed from the Worker, and vars set in the
+dashboard are wiped. Secrets survive deploys. The env file holds no secrets, so it can be committed.
 
 First deploy of a new Worker with `PUBLIC_PATH_PREFIX` set needs the secrets up front. Keep this file out of git and
 delete it after:
@@ -93,8 +94,22 @@ set -a; . ../cdn-stg.env; set +a; npm run deploy -- --secrets-file .secrets.env
 
 ### Auto via Workers Builds
 
-Connect the GitHub repo in **Worker > Settings > Build > Git integration**. Set the **Deploy command** to
-`npx cf deploy` and add `WORKER_NAME` plus the vars as build variables.
+Connect the GitHub repo in **Worker > Settings > Build > Git integration**. Every push to the production branch deploys
+every Worker connected to this repo.
+
+| Setting         | Value                       |
+| --------------- | --------------------------- |
+| Build command   | `npx cf build`              |
+| Deploy command  | `npx cf deploy --prebuilt`  |
+| Path            | empty (repo root)           |
+| Build variables | `WORKER_NAME` plus the vars |
+
+Without build variables a deploy wipes the Worker's vars and targets the default `worker-cdn-s3` name. Set `WORKER_NAME`
+to the connected Worker's name. Keep secrets on the Worker, not in build variables: the deploy never reads or uploads
+them. Never add a build variable with the same name as an existing Worker secret.
+
+Change a var in the build variables, then redeploy (push or **Retry build**). A var edited on the Worker in the
+dashboard takes effect at once but is wiped by the next deploy.
 
 ## Configuration
 
@@ -119,7 +134,7 @@ b2 bucket update <bucket> --bucket-info '{"Cache-Control":"public, max-age=86400
 
 ### 2. Variables and secrets
 
-Vars are passed as shell env at deploy (see Deployment). Secrets are set once with
+Vars come from the build environment at deploy (see Deployment). Secrets are set once with
 `cf workers secrets update <NAME> --worker <worker-name> --type secret_text` or in **Worker > Settings > Variables and
 Secrets**, and survive deploys.
 
@@ -136,8 +151,8 @@ Secrets**, and survive deploys.
 `PUBLIC_PATH_PREFIX` is set. For all-private mode only `STORAGE_HOSTNAME` matters. With `PUBLIC_PATH_PREFIX` set,
 `cf deploy` refuses to deploy until `STORAGE_SECRET_ACCESS_KEY` exists.
 
-To keep a var out of the shell command, set it as a secret instead. Never set plain vars in the dashboard: the next
-deploy wipes them.
+To keep a var out of the build environment, set it as a secret instead and remove it from the build variables. Never set
+plain vars in the dashboard: the next deploy wipes them.
 
 For local dev, put vars and the secret in `.dev.vars` (gitignored).
 
