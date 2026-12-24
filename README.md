@@ -1,5 +1,7 @@
 # worker-cdn
 
+[![CI](https://github.com/gentasumantri/worker-cdn/actions/workflows/ci.yml/badge.svg)](https://github.com/gentasumantri/worker-cdn/actions/workflows/ci.yml)
+
 Cloudflare Worker that serves a private bucket as a CDN. Read-only: `GET` and `HEAD` only, no listing, no uploads.
 
 Two storage drivers share one core and one test suite, so they behave the same:
@@ -117,11 +119,16 @@ access can reuse a link until it expires.
 ## Development
 
 ```bash
-npm install
+npm install       # also installs the pre-commit hook
 npm test          # unit tests for both drivers
+npm run lint      # ESLint
 npm run check     # formatting
 npm run dev       # local Worker
 ```
+
+The pre-commit hook (`lefthook.yml`) runs gitleaks, Prettier, and ESLint on staged files. It needs `gitleaks` on your
+PATH (`brew install gitleaks`). CI (`.github/workflows/ci.yml`) runs lint, format, tests, and a full-history gitleaks
+scan on every pull request and push to `main`.
 
 `cf` loads `cloudflare.config.ts` for every command run in this folder, so export an env file first
 (`set -a; . ../cdn-dev.env; set +a`).

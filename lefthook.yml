@@ -1,0 +1,13 @@
+pre-commit:
+  parallel: true
+  commands:
+    gitleaks:
+      run: |
+        command -v gitleaks >/dev/null || { echo "gitleaks not found, install it with: brew install gitleaks"; exit 1; }
+        gitleaks git --pre-commit --staged --redact --no-banner
+    format:
+      glob: "*.{js,ts,json,md,yml}"
+      run: npx prettier --check {staged_files}
+    lint:
+      glob: "*.js"
+      run: npx eslint {staged_files}
