@@ -1,14 +1,23 @@
-import { AwsClient } from "aws4fetch"
-import { signedTtl } from "./signed-ttl.js"
+import { createR2Driver } from "./drivers/r2.js"
+import { createS3Driver } from "./drivers/s3.js"
 
 const ALLOWED_METHODS = new Set(["GET", "HEAD"])
+const DRIVERS = { s3: createS3Driver, r2: createR2Driver }
 
 function isFilePath(pathname) {
   return pathname.length > 1 && !pathname.endsWith("/")
 }
 
+// PUBLIC_PATH_PREFIX selects what is served without a signed link and cached for the full TTL:
+//   "<prefix>" : only /<prefix>/* is public, the rest needs a signed link
+//   "*"        : every path is public
+//   unset      : nothing is public, every path needs a signed link
+function isPublicPath(pathname, publicPrefix) {
+  return publicPrefix === "*" || Boolean(publicPrefix && pathname.startsWith(`/${publicPrefix}/`))
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (!ALLOWED_METHODS.has(request.method)) {
       return new Response("Method Not Allowed", {
         status: 405,
@@ -16,70 +25,42 @@ export default {
       })
     }
 
-    const url = new URL(request.url)
-
-    // PUBLIC_PATH_PREFIX selects what gets edge-signed and cached:
-    //   "<prefix>" : only /<prefix>/* is public, rest goes to passthrough
-    //   "*"        : every path is public (no passthrough)
-    //   unset      : nothing is public (every path goes to passthrough)
-    const publicPrefix = env.PUBLIC_PATH_PREFIX
-    const isPublic = publicPrefix === "*" || (publicPrefix && url.pathname.startsWith(`/${publicPrefix}/`))
-
-    if (isPublic) {
-      if (!isFilePath(url.pathname)) {
-        return new Response("Not Found", { status: 404 })
-      }
-      // The query is dropped so `?x=1`, `?x=2` and the bare path share one cached copy.
-      return servePublic(`https://${env.STORAGE_HOSTNAME}${url.pathname}`, env)
+    const createDriver = DRIVERS[env.STORAGE_DRIVER]
+    if (!createDriver) {
+      return new Response("Storage driver not configured", { status: 500 })
     }
 
-    const upstreamUrl = `https://${env.STORAGE_HOSTNAME}${url.pathname}${url.search}`
+    const url = new URL(request.url)
+    if (!isFilePath(url.pathname)) {
+      return new Response("Not Found", { status: 404 })
+    }
 
-    // A cached copy must never outlive its signature, otherwise expired links keep working at the edge
-    // whatever Cache-Control the bucket sends. Unsigned, expired, and error responses are never cached.
-    const ttl = signedTtl(url.searchParams, Date.now())
+    const driver = createDriver(env, ctx)
 
-    // fetch() auto-rewrites Host to env.STORAGE_HOSTNAME so SigV4 signatures verify.
-    const passthrough = await fetch(upstreamUrl, {
-      method: request.method,
-      headers: request.headers,
-      body: request.body,
-      cf: {
-        cacheEverything: ttl > 0,
-        cacheTtlByStatus: ttl > 0 ? { "200-299": ttl, "300-599": -1 } : { "100-599": -1 },
-      },
-    })
-    const cacheControl = ttl > 0 && passthrough.ok ? `private, max-age=${ttl}` : "no-store"
-    return withSecurityHeaders(passthrough, cacheControl)
+    if (isPublicPath(url.pathname, env.PUBLIC_PATH_PREFIX)) {
+      const ttl = Number(env.PUBLIC_CACHE_TTL ?? 86400)
+      // Public keys never change content, so a success is cached for the full TTL whatever the bucket
+      // sends. Errors (a missing file, a bucket cap) are never cached, at the edge or in the browser.
+      const response = await driver.readPublic(request, url, ttl)
+      return finalize(request, response, response.ok ? `public, max-age=${ttl}, immutable` : "no-store")
+    }
+
+    // A cached copy must never outlive its signed link, otherwise expired links keep working from cache.
+    // Unsigned, expired, and error responses are never cached.
+    const ttl = driver.privateTtl(url.searchParams, Date.now())
+    const response = await driver.readPrivate(request, url, ttl)
+    return finalize(request, response, ttl > 0 && response.ok ? `private, max-age=${ttl}` : "no-store")
   },
 }
 
-function withSecurityHeaders(response, cacheControl) {
+function finalize(request, response, cacheControl) {
   const headers = new Headers(response.headers)
   headers.set("Cache-Control", cacheControl)
   headers.delete("Expires")
   headers.set("X-Content-Type-Options", "nosniff")
-  return new Response(response.body, {
+  return new Response(request.method === "HEAD" ? null : response.body, {
     status: response.status,
     statusText: response.statusText,
     headers,
   })
-}
-
-async function servePublic(upstreamUrl, env) {
-  const aws = new AwsClient({
-    accessKeyId: env.STORAGE_ACCESS_KEY_ID,
-    secretAccessKey: env.STORAGE_SECRET_ACCESS_KEY,
-    service: "s3",
-    region: env.STORAGE_REGION,
-  })
-  const signed = await aws.sign(upstreamUrl, { method: "GET" })
-
-  const ttl = Number(env.PUBLIC_CACHE_TTL ?? 86400)
-  // Public keys never change content, so a success is cached for the full TTL whatever the bucket
-  // sends. Errors (a missing file, a bucket cap) are never cached, at the edge or in the browser.
-  const response = await fetch(signed, {
-    cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": ttl, "300-599": -1 } },
-  })
-  return withSecurityHeaders(response, response.ok ? `public, max-age=${ttl}, immutable` : "no-store")
 }

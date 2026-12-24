@@ -3,6 +3,7 @@ import { afterEach, test } from "node:test"
 import worker from "../src/index.js"
 
 const env = {
+  STORAGE_DRIVER: "s3",
   STORAGE_HOSTNAME: "bucket.example.com",
   STORAGE_ACCESS_KEY_ID: "AKIADUMMY",
   STORAGE_SECRET_ACCESS_KEY: "dummy-secret",
