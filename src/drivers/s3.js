@@ -10,6 +10,27 @@ function edgeCache(ttl, notFoundTtl = -1) {
     : { cacheTtlByStatus: { "100-599": -1 } }
 }
 
+const LOGGED_STATUSES = new Set([403, 429])
+
+// Logs the bucket's error code (e.g. a Backblaze cap) without the request URL, which may carry a signature.
+async function fetchBucket(input, init, pathname) {
+  const response = await fetch(input, init)
+  if (LOGGED_STATUSES.has(response.status) || response.status >= 500) {
+    const body = await response
+      .clone()
+      .text()
+      .catch(() => "")
+    const field = (name) => new RegExp(`<${name}>([^<]*)</${name}>`).exec(body)?.[1]
+    console.error("bucket error", {
+      status: response.status,
+      path: pathname,
+      code: field("Code"),
+      message: field("Message"),
+    })
+  }
+  return response
+}
+
 /**
  * Reads from any S3-compatible bucket. Public files are signed at the edge with the Worker's read-only key.
  * Private files are app-presigned URLs forwarded as-is, so the bucket validates the signature.
@@ -36,7 +57,7 @@ export function createS3Driver(env) {
       const headers = new Headers(signed.headers)
       const range = request.headers.get("Range")
       if (range) headers.set("Range", range)
-      return fetch(new Request(signed, { headers }), { cf: edgeCache(ttl, notFoundTtl) })
+      return fetchBucket(new Request(signed, { headers }), { cf: edgeCache(ttl, notFoundTtl) }, url.pathname)
     },
 
     readPrivate(request, url, ttl) {
@@ -46,11 +67,11 @@ export function createS3Driver(env) {
         return new Response("Forbidden", { status: 403 })
       }
       // fetch() rewrites Host to the bucket host, so the app's SigV4 signature still verifies.
-      return fetch(`${origin}${url.pathname}${url.search}`, {
-        method: request.method,
-        headers: request.headers,
-        cf: edgeCache(ttl),
-      })
+      return fetchBucket(
+        `${origin}${url.pathname}${url.search}`,
+        { method: request.method, headers: request.headers, cf: edgeCache(ttl) },
+        url.pathname,
+      )
     },
   }
 }

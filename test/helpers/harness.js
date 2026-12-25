@@ -162,8 +162,8 @@ function makeObject(bytes, range, headOnly = false) {
       start = range.offset
       length = range.length ?? bytes.length - start
     }
+    if (start >= bytes.length) throw new Error("get: The requested range is not satisfiable (10039)")
     length = Math.min(length, bytes.length - start)
-    if (length < 0) throw new Error("range not satisfiable")
   }
   return {
     body: headOnly ? null : new Blob([bytes.slice(start, start + length)]).stream(),

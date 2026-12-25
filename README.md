@@ -64,6 +64,8 @@ name as a Worker secret.
 
 - `s3`: create a read-only key scoped to the public prefix (or the whole bucket for `*`). Set the bucket's default
   `Cache-Control` to `public, max-age=86400` so the edge caches public files.
+- Backblaze B2: set daily caps and turn on email alerts in **Caps & Alerts**, so a traffic spike cannot grow the bill
+  and you hear about it before images stop loading.
 - `r2`: create a private bucket. Do not enable public access.
 
 ### Zone
@@ -115,8 +117,12 @@ function signUrl(path: string, ttlSeconds = 900) {
 Round the signing time or `exp` (e.g. to the hour) so users share edge cache hits. Uploads bypass the Worker: presign
 `PUT` against the bucket directly.
 
-The Worker logs full request URLs, signatures included (`invocationLogs` in `cloudflare.config.ts`). Anyone with log
-access can reuse a link until it expires.
+## Logs
+
+Invocation logs and traces are off, because they record full URLs and private URLs carry signatures. The Worker logs
+only failed bucket calls, with the status, the path, and the bucket's error code and message: 403, 429 and 5xx from an
+`s3` bucket, and any R2 error except an unsatisfiable range (the client gets 502). Use the Worker dashboard for request
+counts and error rates.
 
 ## Development
 

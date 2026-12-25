@@ -57,21 +57,19 @@ export default defineConfig({
       PUBLIC_CACHE_TTL: fromBuildEnv("PUBLIC_CACHE_TTL"),
       ...(driver === "s3" ? s3Env : r2Env),
     },
+    // Invocation logs and traces record full URLs, which carry link signatures on private paths.
+    // Only the Worker's own logs are kept.
     observability: {
-      enabled: false,
+      enabled: true,
       headSamplingRate: 1,
       logs: {
         enabled: true,
         headSamplingRate: 1,
         persist: true,
-        // Captures full request URLs, including signatures (SigV4 query or HMAC `sig`) on private paths.
-        // Set to false if log access is broader than the link-replay window you accept.
-        invocationLogs: true,
+        invocationLogs: false,
       },
       traces: {
-        enabled: true,
-        persist: true,
-        headSamplingRate: 1,
+        enabled: false,
       },
     },
   },

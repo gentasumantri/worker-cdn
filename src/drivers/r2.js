@@ -57,21 +57,32 @@ async function readObject(bucket, request, pathname) {
     return new Response("Not Found", { status: 404 })
   }
 
-  if (request.method === "HEAD") {
-    const obj = await bucket.head(key)
-    if (!obj) return new Response("Not Found", { status: 404 })
-    return buildResponse(obj, null, undefined)
-  }
-
-  const range = parseRange(request.headers.get("Range"))
+  const range = request.method === "HEAD" ? undefined : parseRange(request.headers.get("Range"))
   let obj
   try {
-    obj = await bucket.get(key, range ? { range } : undefined)
-  } catch {
-    return new Response("Range Not Satisfiable", { status: 416 })
+    obj = request.method === "HEAD" ? await bucket.head(key) : await bucket.get(key, range ? { range } : undefined)
+  } catch (error) {
+    return bucketError(error, pathname)
   }
   if (!obj) return new Response("Not Found", { status: 404 })
-  return buildResponse(obj, obj.body, range)
+  return buildResponse(obj, request.method === "HEAD" ? null : obj.body, range)
+}
+
+// R2 reports an unsatisfiable range only through this code at the end of the error message.
+const RANGE_NOT_SATISFIABLE = /\(10039\)$/
+
+function bucketError(error, pathname) {
+  const message = String(error?.message ?? error)
+  if (RANGE_NOT_SATISFIABLE.test(message)) {
+    return new Response("Range Not Satisfiable", { status: 416 })
+  }
+  console.error("bucket error", {
+    status: 502,
+    path: pathname,
+    code: /\((\d+)\)$/.exec(message)?.[1],
+    message,
+  })
+  return new Response("Bad Gateway", { status: 502 })
 }
 
 function buildResponse(obj, body, range) {
