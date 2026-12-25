@@ -47,7 +47,7 @@ const r2Env = {
 export default defineConfig({
   worker: {
     name: process.env.WORKER_NAME || "worker-cdn",
-    compatibilityDate: "2025-01-01",
+    compatibilityDate: "2026-12-17",
     entrypoint: "src/index.js",
     workersDev: false,
     previewUrls: false,
