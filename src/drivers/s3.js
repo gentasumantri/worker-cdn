@@ -77,10 +77,11 @@ export function createS3Driver(env) {
       if (ttl <= 0 || !url.searchParams.get("X-Amz-Signature")) {
         return new Response("Forbidden", { status: 403 })
       }
-      // fetch() rewrites Host to the bucket host, so the app's SigV4 signature still verifies.
+      // fetch() rewrites Host to the bucket host, so the app's SigV4 signature still verifies. A presigned
+      // URL is valid for one method only, and apps sign GET, so a HEAD is sent as GET and its body dropped later.
       return fetchBucket(
         `${origin}${url.pathname}${url.search}`,
-        { method: request.method, headers: forwardedHeaders(request.headers), cf: edgeCache(ttl) },
+        { method: "GET", headers: forwardedHeaders(request.headers), cf: edgeCache(ttl) },
         url.pathname,
       )
     },

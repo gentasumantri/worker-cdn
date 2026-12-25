@@ -110,7 +110,8 @@ Add `-- --secrets-file .secrets.env` on the first deploy to upload secrets. Keep
 - Public files: link `https://<cdn>/<prefix>/<key>`. Never overwrite a public key: put a content hash or a version in
   it, because the edge and browsers keep a copy for the full TTL.
 - Private files, `s3`: presign `GET` against the bucket, then replace the bucket base URL (`https://<bucket host>`, or
-  `https://<host>/<bucket>` with path style) with `https://<cdn>`.
+  `https://<host>/<bucket>` with path style) with `https://<cdn>`. The same link also works for `HEAD`: the Worker sends
+  it to the bucket as `GET`.
 - Private files, `r2`: sign the URL-encoded path with `SIGNING_KEY`:
 
 ```ts

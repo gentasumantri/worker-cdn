@@ -311,7 +311,7 @@ describe("s3 driver", () => {
     assert.equal(calls[0].headers.get("range"), "bytes=0-99")
   })
 
-  test("private requests forward URL, host, method and Range unchanged", async () => {
+  test("private requests forward URL, host and Range unchanged, a HEAD as GET", async () => {
     const s = scenario("s3")
     const path = s.privatePath("/private/a.bin") + "&response-content-type=image%2Fjpeg"
     const { calls } = await s.request(worker, path, {
@@ -320,8 +320,35 @@ describe("s3 driver", () => {
     })
     assert.equal(calls[0].url.pathname + calls[0].url.search, path)
     assert.equal(calls[0].url.host, HOST)
-    assert.equal(calls[0].method, "HEAD")
+    assert.equal(calls[0].method, "GET")
     assert.equal(calls[0].headers.get("range"), "bytes=0-9")
+  })
+
+  test("private HEAD is sent to the bucket as GET and answers like GET with an empty body", async () => {
+    const cases = [
+      { init: {}, status: 200 },
+      { init: { headers: { Range: "bytes=0-9" } }, status: 206 },
+      { init: {}, status: 404, bucketStatus: 404 },
+      { init: {}, status: 500, bucketStatus: 500 },
+    ]
+    for (const { init, status, bucketStatus } of cases) {
+      const s = scenario("s3", { bucketStatus })
+      const path = s.privatePath("/private/a.bin")
+      const get = await s.request(worker, path, { ...init, method: "GET" })
+      const head = await s.request(worker, path, { ...init, method: "HEAD" })
+      const label = `${status} ${JSON.stringify(init)}`
+      assert.equal(head.calls.length, 1, label)
+      assert.equal(head.calls[0].method, "GET", label)
+      assert.equal(head.calls[0].url.pathname + head.calls[0].url.search, path, label)
+      assert.equal(head.calls[0].headers.get("range"), init.headers?.Range ?? null, label)
+      assert.deepEqual(head.calls[0].cf, get.calls[0].cf, label)
+      assert.equal(get.calls[0].method, "GET", label)
+      assert.equal(head.response.status, status, label)
+      assert.equal(get.response.status, status, label)
+      assert.deepEqual([...head.response.headers], [...get.response.headers], label)
+      assert.equal(head.body.length, 0, label)
+      s.restore()
+    }
   })
 
   test("private requests forward only the allowlisted headers, values unchanged", async () => {
