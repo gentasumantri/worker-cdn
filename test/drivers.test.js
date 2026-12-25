@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { createHmac } from "node:crypto"
 import { afterEach, describe, test } from "node:test"
 import worker from "../src/index.js"
-import { BUCKET_NAME, CONTENT, HOST, SIGNING_KEY, createScenario } from "./helpers/harness.js"
+import { BUCKET_NAME, CONTENT, HOST, SIGNING_KEY, createScenario, edgeTtlFor } from "./helpers/harness.js"
 
 let current
 const scenario = (driver, options) => (current = createScenario(driver, options))
@@ -103,12 +103,20 @@ for (const driver of ["s3", "r2"]) {
         assert.equal(response.headers.get("Cache-Control"), "public, max-age=120, immutable")
       })
 
-      test("missing object is 404, no-store, never stored at the edge", async () => {
+      test("missing object is 404, cached for 60 seconds at the edge and in the browser", async () => {
         const s = scenario(driver)
-        const { response, storedAtEdge } = await s.request(worker, "/public/nope.bin")
+        const { response, storedAtEdge, calls } = await s.request(worker, "/public/nope.bin")
         assert.equal(response.status, 404)
-        assert.equal(response.headers.get("Cache-Control"), "no-store")
-        assert.ok(!storedAtEdge)
+        assert.equal(response.headers.get("Cache-Control"), "public, max-age=60")
+        assert.ok(storedAtEdge)
+        if (driver === "s3") assert.equal(edgeTtlFor(calls[0].cf, 404), 60)
+        else {
+          assert.equal(s.puts.at(-1).response.status, 404)
+          assert.equal(s.puts.at(-1).response.headers.get("Cache-Control"), "max-age=60")
+          const second = await s.request(worker, "/public/nope.bin")
+          assert.equal(second.response.status, 404)
+          assert.equal(second.calls.length, 0)
+        }
       })
 
       test("range request returns 206 with the requested bytes and Content-Range", async () => {
@@ -142,8 +150,11 @@ for (const driver of ["s3", "r2"]) {
       test("HEAD on a missing object matches GET", async () => {
         const s = scenario(driver)
         const head = await s.request(worker, "/public/nope.bin", { method: "HEAD" })
+        const get = await s.request(worker, "/public/nope.bin")
+        assert.equal(head.response.status, get.response.status)
         assert.equal(head.response.status, 404)
-        assert.equal(head.response.headers.get("Cache-Control"), "no-store")
+        assert.equal(head.response.headers.get("Cache-Control"), "public, max-age=60")
+        assert.equal(head.response.headers.get("Cache-Control"), get.response.headers.get("Cache-Control"))
         assert.equal(head.body.length, 0)
       })
 
@@ -221,6 +232,31 @@ for (const driver of ["s3", "r2"]) {
 }
 
 describe("s3 driver", () => {
+  test("private requests that cannot succeed are 403, no-store, with zero bucket calls", async () => {
+    const s = scenario("s3")
+    const live = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "")
+    const old = "20200101T000000Z"
+    const queries = [
+      "",
+      `X-Amz-Date=${live}&X-Amz-Expires=3600`,
+      `X-Amz-Date=${live}&X-Amz-Expires=3600&X-Amz-Signature=`,
+      `X-Amz-Expires=3600&X-Amz-Signature=abc`,
+      `X-Amz-Date=${live}&X-Amz-Signature=abc`,
+      `X-Amz-Date=garbage&X-Amz-Expires=3600&X-Amz-Signature=abc`,
+      `X-Amz-Date=${live}&X-Amz-Expires=soon&X-Amz-Signature=abc`,
+      `X-Amz-Date=${old}&X-Amz-Expires=3600&X-Amz-Signature=abc`,
+    ]
+    for (const method of ["GET", "HEAD"]) {
+      for (const query of queries) {
+        const { response, calls } = await s.request(worker, `/private/a.bin?${query}`, { method })
+        const label = `${method} ?${query}`
+        assert.equal(response.status, 403, label)
+        assert.equal(response.headers.get("Cache-Control"), "no-store", label)
+        assert.equal(calls.length, 0, label)
+      }
+    }
+  })
+
   test("public read is a signed GET to the virtual-host URL", async () => {
     const s = scenario("s3")
     const { calls } = await s.request(worker, "/public/a.bin")

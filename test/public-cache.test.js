@@ -49,7 +49,8 @@ test("public files ignore the query string upstream", async () => {
 
 test("passthrough keeps the signature query unchanged", async () => {
   const calls = stubUpstream()
-  const query = "X-Amz-Date=20261118T140000Z&X-Amz-Expires=7200&X-Amz-Signature=abc"
+  const date = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "")
+  const query = `X-Amz-Date=${date}&X-Amz-Expires=7200&X-Amz-Signature=abc`
   await get(`/private/a.jpg?${query}`)
   assert.equal(calls[0].url.origin + calls[0].url.pathname, "https://bucket.example.com/private/a.jpg")
   assert.equal(calls[0].url.search, `?${query}`)
@@ -87,11 +88,14 @@ test("directory-like public paths get 404 without calling upstream", async () =>
   assert.equal(calls.length, 0)
 })
 
-test("passthrough without a signature is never cached", async () => {
-  const calls = stubUpstream()
-  const response = await get("/private/a.jpg")
-  assert.equal(response.headers.get("Cache-Control"), "no-store")
-  assert.ok(!(edgeTtlFor(calls[0].cf, 200) > 0))
+test("public 404 is cached for 60 seconds at the edge, other errors are not", async () => {
+  const calls = stubUpstream(404)
+  const response = await get("/public/costumes/a.jpg")
+  assert.equal(response.headers.get("Cache-Control"), "public, max-age=60")
+  assert.equal(edgeTtlFor(calls[0].cf, 404), 60)
+  for (const status of [403, 405, 416, 500, 503, 599]) {
+    assert.ok(!(edgeTtlFor(calls[0].cf, status) > 0), `edge TTL for ${status}`)
+  }
 })
 
 test("passthrough with a live signature is cached only until it expires", async () => {

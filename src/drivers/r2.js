@@ -11,9 +11,14 @@ export function createR2Driver(env, ctx) {
       return Math.max(0, exp - Math.floor(nowMs / 1000))
     },
 
-    readPublic(request, url, ttl) {
-      return withEdgeCache(ctx, request, `${url.origin}${url.pathname}`, ttl, () =>
-        readObject(env.BUCKET, request, url.pathname),
+    readPublic(request, url, ttl, notFoundTtl) {
+      return withEdgeCache(
+        ctx,
+        request,
+        `${url.origin}${url.pathname}`,
+        ttl,
+        () => readObject(env.BUCKET, request, url.pathname),
+        notFoundTtl,
       )
     },
 
@@ -27,7 +32,7 @@ export function createR2Driver(env, ctx) {
 }
 
 // Range and HEAD requests skip the cache so a 206 or an empty body is never stored as the full object.
-async function withEdgeCache(ctx, request, cacheKey, ttl, read) {
+async function withEdgeCache(ctx, request, cacheKey, ttl, read, notFoundTtl = 0) {
   const cacheable = request.method === "GET" && !request.headers.has("Range")
   if (cacheable) {
     const hit = await caches.default.match(cacheKey)
@@ -35,9 +40,10 @@ async function withEdgeCache(ctx, request, cacheKey, ttl, read) {
   }
 
   const response = await read()
-  if (cacheable && response.status === 200) {
+  const storeTtl = response.status === 200 ? ttl : response.status === 404 ? notFoundTtl : 0
+  if (cacheable && storeTtl > 0) {
     const copy = new Response(response.clone().body, response)
-    copy.headers.set("Cache-Control", `max-age=${ttl}`)
+    copy.headers.set("Cache-Control", `max-age=${storeTtl}`)
     ctx.waitUntil(caches.default.put(cacheKey, copy))
   }
   return response

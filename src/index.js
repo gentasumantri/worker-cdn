@@ -3,6 +3,7 @@ import { createS3Driver } from "./drivers/s3.js"
 
 const ALLOWED_METHODS = new Set(["GET", "HEAD"])
 const DRIVERS = { s3: createS3Driver, r2: createR2Driver }
+const NOT_FOUND_TTL = 60
 
 function isFilePath(pathname) {
   return pathname.length > 1 && !pathname.endsWith("/")
@@ -40,9 +41,10 @@ export default {
     if (isPublicPath(url.pathname, env.PUBLIC_PATH_PREFIX)) {
       const ttl = Number(env.PUBLIC_CACHE_TTL ?? 86400)
       // Public keys never change content, so a success is cached for the full TTL whatever the bucket
-      // sends. Errors (a missing file, a bucket cap) are never cached, at the edge or in the browser.
-      const response = await driver.readPublic(request, url, ttl)
-      return finalize(request, response, response.ok ? `public, max-age=${ttl}, immutable` : "no-store")
+      // sends. A missing file is cached briefly so repeated misses do not each cost a bucket call.
+      // Other errors (a bucket cap) are never cached, at the edge or in the browser.
+      const response = await driver.readPublic(request, url, ttl, NOT_FOUND_TTL)
+      return finalize(request, response, publicCacheControl(response, ttl))
     }
 
     // A cached copy must never outlive its signed link, otherwise expired links keep working from cache.
@@ -51,6 +53,12 @@ export default {
     const response = await driver.readPrivate(request, url, ttl)
     return finalize(request, response, ttl > 0 && response.ok ? `private, max-age=${ttl}` : "no-store")
   },
+}
+
+function publicCacheControl(response, ttl) {
+  if (response.ok) return `public, max-age=${ttl}, immutable`
+  if (response.status === 404) return `public, max-age=${NOT_FOUND_TTL}`
+  return "no-store"
 }
 
 function finalize(request, response, cacheControl) {

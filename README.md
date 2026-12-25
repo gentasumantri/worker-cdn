@@ -13,21 +13,23 @@ Two storage drivers share one core and one test suite, so they behave the same:
 
 Paths under `PUBLIC_PATH_PREFIX` are public. Everything else needs a signed link from your app.
 
-| Path    | Cache                                                                                    |
-| ------- | ---------------------------------------------------------------------------------------- |
-| Public  | Query string ignored. Success cached for `PUBLIC_CACHE_TTL` (`public, immutable`).       |
-| Private | Success cached only until the link expires (`private`). Unsigned or expired: `no-store`. |
-| Errors  | Never cached (`no-store`).                                                               |
+| Path    | Cache                                                                                     |
+| ------- | ----------------------------------------------------------------------------------------- |
+| Public  | Query string ignored. Success cached for `PUBLIC_CACHE_TTL` (`public, immutable`).        |
+| Public  | Missing file (404) cached for 60 seconds, so repeated misses do not each call the bucket. |
+| Private | Success cached only until the link expires (`private`).                                   |
+| Private | Unsigned or expired link: 403 from the Worker, `no-store`, the bucket is never called.    |
+| Errors  | Any other error is never cached (`no-store`).                                             |
 
 `PUBLIC_PATH_PREFIX=<prefix>` makes `/<prefix>/*` public, `*` makes every path public, unset makes nothing public. Both
 drivers support `Range` and `HEAD`. Paths ending in `/` return 404.
 
 Private links follow each platform's standard:
 
-| Driver | Link                               | Checked by |
-| ------ | ---------------------------------- | ---------- |
-| `s3`   | SigV4 presigned URL                | the bucket |
-| `r2`   | HMAC token `?exp=<unix>&sig=<hex>` | the Worker |
+| Driver | Link                               | Checked by                                                      |
+| ------ | ---------------------------------- | --------------------------------------------------------------- |
+| `s3`   | SigV4 presigned URL                | the bucket (the Worker rejects unsigned or expired links first) |
+| `r2`   | HMAC token `?exp=<unix>&sig=<hex>` | the Worker                                                      |
 
 R2 presigned URLs do not work on custom domains, so the `r2` driver checks its own token.
 
