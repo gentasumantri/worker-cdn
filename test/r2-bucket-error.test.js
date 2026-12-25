@@ -22,6 +22,15 @@ function scenario() {
   return current
 }
 
+function assertSecurityHeaders(response) {
+  assert.equal(
+    response.headers.get("Content-Security-Policy"),
+    "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  )
+  assert.equal(response.headers.get("Cross-Origin-Resource-Policy"), "cross-origin")
+  assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff")
+}
+
 function target(s, kind) {
   return kind === "public" ? "/public/a.bin" : s.privatePath("/private/a.bin")
 }
@@ -32,6 +41,7 @@ test("range start at or beyond the size gives 416 no-store, no log, nothing cach
       const s = scenario()
       const { response } = await s.request(worker, target(s, kind), { headers: { Range: `bytes=${start}-` } })
       assert.equal(response.status, 416, `${kind} ${start}`)
+      assertSecurityHeaders(response)
       assert.equal(response.headers.get("Cache-Control"), "no-store")
       assert.equal(logged.length, 0)
       assert.equal(s.puts.length, 0)
@@ -55,6 +65,7 @@ test("other bucket failures give 502 no-store with one log line, never a crash",
       const headers = c.range ? { Range: c.range } : {}
       const { response } = await s.request(worker, target(s, kind), { method: c.method, headers })
       assert.equal(response.status, 502, `${kind} ${c.method} ${c.message}`)
+      assertSecurityHeaders(response)
       assert.equal(response.headers.get("Cache-Control"), "no-store")
       assert.equal(s.puts.length, 0)
       assert.equal(logged.length, 1)

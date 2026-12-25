@@ -66,6 +66,10 @@ function finalize(request, response, cacheControl) {
   headers.set("Cache-Control", cacheControl)
   headers.delete("Expires")
   headers.set("X-Content-Type-Options", "nosniff")
+  // An uploaded HTML or SVG file opened on the CDN host must not run script. Inline styles stay allowed because
+  // browsers style their own image and media viewers with them.
+  headers.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+  headers.set("Cross-Origin-Resource-Policy", "cross-origin")
   return new Response(request.method === "HEAD" ? null : response.body, {
     status: response.status,
     statusText: response.statusText,

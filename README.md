@@ -33,6 +33,14 @@ Private links follow each platform's standard:
 
 R2 presigned URLs do not work on custom domains, so the `r2` driver checks its own token.
 
+The `s3` driver forwards only `Range`, `If-None-Match`, `If-Modified-Since`, `If-Range`, `Accept-Encoding` and `Origin`
+to the bucket. Cookies and `Authorization` never leave the Worker.
+
+Every bucket response gets `X-Content-Type-Options: nosniff`,
+`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` and
+`Cross-Origin-Resource-Policy: cross-origin`, so an HTML or SVG file opened on the CDN host cannot run script. Images,
+video and downloads work as usual. A browser may refuse to show a PDF in its built-in viewer under `sandbox`.
+
 A cached copy stays reachable until its link expires, even after the file is deleted. Keep link lifetimes short.
 
 ## Configuration
@@ -99,7 +107,8 @@ Add `-- --secrets-file .secrets.env` on the first deploy to upload secrets. Keep
 
 ## App integration
 
-- Public files: link `https://<cdn>/<prefix>/<key>`. Use unique keys, because the edge keeps a copy for the full TTL.
+- Public files: link `https://<cdn>/<prefix>/<key>`. Never overwrite a public key: put a content hash or a version in
+  it, because the edge and browsers keep a copy for the full TTL.
 - Private files, `s3`: presign `GET` against the bucket, then replace the bucket base URL (`https://<bucket host>`, or
   `https://<host>/<bucket>` with path style) with `https://<cdn>`.
 - Private files, `r2`: sign the URL-encoded path with `SIGNING_KEY`:
@@ -116,6 +125,15 @@ function signUrl(path: string, ttlSeconds = 900) {
 
 Round the signing time or `exp` (e.g. to the hour) so users share edge cache hits. Uploads bypass the Worker: presign
 `PUT` against the bucket directly.
+
+To remove a file from the edge cache (a wrong upload, a takedown), delete it from the bucket, then purge it in
+**Caching > Configuration > Purge Cache** of the zone that runs the Worker:
+
+- `s3`: purge by URL, using the bucket URL the Worker fetches (`https://<bucket host>/<key>`, or
+  `https://<host>/<bucket>/<key>` with path style), not the CDN URL.
+- `r2`: use **Purge Everything**. Entries stored by the Worker cannot be purged by URL.
+
+Browsers that already hold a public file keep it until `PUBLIC_CACHE_TTL` ends.
 
 ## Logs
 

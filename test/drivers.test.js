@@ -8,6 +8,7 @@ let current
 const scenario = (driver, options) => (current = createScenario(driver, options))
 afterEach(() => current?.restore())
 
+const CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 const hex = (bytes) => Buffer.from(bytes).toString("hex")
 
 for (const driver of ["s3", "r2"]) {
@@ -165,7 +166,7 @@ for (const driver of ["s3", "r2"]) {
         assert.deepEqual(get.body, CONTENT)
       })
 
-      test("bucket responses get nosniff and no Expires", async () => {
+      test("bucket responses get nosniff, a script-blocking CSP, cross-origin CORP, and no Expires", async () => {
         const s = scenario(driver)
         const cases = [
           ["/public/a.bin", {}],
@@ -179,6 +180,22 @@ for (const driver of ["s3", "r2"]) {
           const { response } = await s.request(worker, path, init)
           assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff", path)
           assert.equal(response.headers.get("Expires"), null, path)
+          assert.equal(response.headers.get("Content-Security-Policy"), CSP, path)
+          assert.equal(response.headers.get("Cross-Origin-Resource-Policy"), "cross-origin", path)
+        }
+      })
+
+      test("responses served from the edge cache keep the security headers", async () => {
+        const s = scenario(driver)
+        const privatePath = s.privatePath("/private/a.bin")
+        for (const path of ["/public/a.bin", privatePath]) {
+          await s.request(worker, path)
+          for (const method of ["GET", "HEAD"]) {
+            const { response } = await s.request(worker, path, { method })
+            assert.equal(response.headers.get("Content-Security-Policy"), CSP, `${method} ${path}`)
+            assert.equal(response.headers.get("Cross-Origin-Resource-Policy"), "cross-origin", `${method} ${path}`)
+            assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff", `${method} ${path}`)
+          }
         }
       })
     })
@@ -294,18 +311,59 @@ describe("s3 driver", () => {
     assert.equal(calls[0].headers.get("range"), "bytes=0-99")
   })
 
-  test("private requests are forwarded unchanged", async () => {
+  test("private requests forward URL, host, method and Range unchanged", async () => {
     const s = scenario("s3")
     const path = s.privatePath("/private/a.bin") + "&response-content-type=image%2Fjpeg"
     const { calls } = await s.request(worker, path, {
       method: "HEAD",
-      headers: { "X-Custom": "1", Range: "bytes=0-9" },
+      headers: { Range: "bytes=0-9" },
     })
     assert.equal(calls[0].url.pathname + calls[0].url.search, path)
     assert.equal(calls[0].url.host, HOST)
     assert.equal(calls[0].method, "HEAD")
-    assert.equal(calls[0].headers.get("x-custom"), "1")
     assert.equal(calls[0].headers.get("range"), "bytes=0-9")
+  })
+
+  test("private requests forward only the allowlisted headers, values unchanged", async () => {
+    const s = scenario("s3")
+    const allowed = {
+      Range: "bytes=0-9",
+      "If-None-Match": '"abc"',
+      "If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT",
+      "If-Range": '"abc"',
+      "Accept-Encoding": "gzip",
+      Origin: "https://app.example.com",
+    }
+    const denied = {
+      Cookie: "session=1",
+      Authorization: "Bearer t",
+      Referer: "https://app.example.com/page",
+      "User-Agent": "test-agent",
+      "cf-connecting-ip": "203.0.113.9",
+      "X-Custom": "1",
+    }
+    const { response, body, calls } = await s.request(worker, s.privatePath("/private/a.bin"), {
+      headers: { ...allowed, ...denied },
+    })
+    assert.equal(calls.length, 1)
+    for (const [name, value] of Object.entries(allowed)) assert.equal(calls[0].headers.get(name), value, name)
+    for (const name of Object.keys(denied)) assert.equal(calls[0].headers.get(name), null, name)
+    assert.equal(response.status, 206)
+    assert.deepEqual(body, CONTENT.slice(0, 10))
+  })
+
+  test("bucket errors keep the security headers", async () => {
+    for (const status of [403, 404, 500]) {
+      const s = scenario("s3", { bucketStatus: status })
+      for (const path of ["/public/a.bin", s.privatePath("/private/a.bin")]) {
+        const { response } = await s.request(worker, path)
+        assert.equal(response.status, status)
+        assert.equal(response.headers.get("Content-Security-Policy"), CSP, `${status} ${path}`)
+        assert.equal(response.headers.get("Cross-Origin-Resource-Policy"), "cross-origin", `${status} ${path}`)
+        assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff", `${status} ${path}`)
+      }
+      s.restore()
+    }
   })
 
   test("private bucket errors keep their status, no-store, and a non-positive edge TTL", async () => {

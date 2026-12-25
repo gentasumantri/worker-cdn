@@ -11,6 +11,17 @@ function edgeCache(ttl, notFoundTtl = -1) {
 }
 
 const LOGGED_STATUSES = new Set([403, 429])
+// Origin stays until the Worker sets CORS headers itself; the bucket answers CORS for now.
+const FORWARDED_HEADERS = ["Range", "If-None-Match", "If-Modified-Since", "If-Range", "Accept-Encoding", "Origin"]
+
+function forwardedHeaders(source) {
+  const headers = new Headers()
+  for (const name of FORWARDED_HEADERS) {
+    const value = source.get(name)
+    if (value !== null) headers.set(name, value)
+  }
+  return headers
+}
 
 // Logs the bucket's error code (e.g. a Backblaze cap) without the request URL, which may carry a signature.
 async function fetchBucket(input, init, pathname) {
@@ -69,7 +80,7 @@ export function createS3Driver(env) {
       // fetch() rewrites Host to the bucket host, so the app's SigV4 signature still verifies.
       return fetchBucket(
         `${origin}${url.pathname}${url.search}`,
-        { method: request.method, headers: request.headers, cf: edgeCache(ttl) },
+        { method: request.method, headers: forwardedHeaders(request.headers), cf: edgeCache(ttl) },
         url.pathname,
       )
     },
