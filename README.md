@@ -34,8 +34,8 @@ Private links follow each platform's standard:
 
 R2 presigned URLs do not work on custom domains, so the `r2` driver checks its own token.
 
-The `s3` driver forwards only `Range`, `If-None-Match`, `If-Modified-Since`, `If-Range`, `Accept-Encoding` and `Origin`
-to the bucket. Cookies and `Authorization` never leave the Worker.
+The `s3` driver forwards only `Range`, `If-None-Match`, `If-Modified-Since`, `If-Range` and `Accept-Encoding` to the
+bucket. Cookies and `Authorization` never leave the Worker.
 
 Every bucket response gets `X-Content-Type-Options: nosniff`,
 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` and
@@ -43,6 +43,21 @@ Every bucket response gets `X-Content-Type-Options: nosniff`,
 video and downloads work as usual. A browser may refuse to show a PDF in its built-in viewer under `sandbox`.
 
 A cached copy stays reachable until its link expires, even after the file is deleted. Keep link lifetimes short.
+
+### CORS
+
+The Worker answers CORS itself, for both drivers and for public and private paths. `CORS_ORIGINS` lists the exact
+origins whose pages may read files with `fetch()`, for example `https://app.example.com,http://localhost:3333`. A
+request from a listed origin gets `Access-Control-Allow-Origin` with that origin, and `Range`, `Content-Range`, `ETag`
+and `Content-Disposition` are readable. Other origins get no allow header, so the browser blocks the read. `<img>`,
+`<video>` and plain links never need CORS.
+
+- The Worker adds the CORS headers after the cache, so every listed origin gets the right header from one cached copy.
+  The app needs no special link for `fetch()`.
+- Preflight `OPTIONS` requests from a listed origin get `204`, for `GET` and `HEAD` with `Range` and conditional
+  headers. Other `OPTIONS` requests get `405`.
+- `*` is not supported. Requests never carry cookies.
+- Unset: no CORS headers, and `fetch()` from another origin fails.
 
 ## Configuration
 
@@ -54,6 +69,7 @@ Vars come from the build environment. `cloudflare.config.ts` stops the build whe
 | `STORAGE_DRIVER`            | both   | `s3` or `r2`. Required.                                                   |
 | `PUBLIC_PATH_PREFIX`        | both   | Public path prefix, `*`, or unset.                                        |
 | `PUBLIC_CACHE_TTL`          | both   | Public cache seconds. Default `86400`.                                    |
+| `CORS_ORIGINS`              | both   | Comma list of exact origins allowed to `fetch()` files. See CORS.         |
 | `STORAGE_BUCKET`            | both   | Bucket name. Required for `r2` and for `s3` with path style.              |
 | `STORAGE_HOSTNAME`          | `s3`   | Bucket host, e.g. `<bucket>.s3.<region>.backblazeb2.com`.                 |
 | `STORAGE_REGION`            | `s3`   | Region, e.g. `us-west-004`.                                               |
@@ -76,6 +92,8 @@ name as a Worker secret.
 - Backblaze B2: set daily caps and turn on email alerts in **Caps & Alerts**, so a traffic spike cannot grow the bill
   and you hear about it before images stop loading.
 - `r2`: create a private bucket. Do not enable public access.
+- Bucket CORS rules do not apply to downloads through the Worker. A bucket needs CORS rules only when browsers upload to
+  it directly (presigned `PUT`), and then only for `PUT` from the app's origins.
 
 ### Zone
 

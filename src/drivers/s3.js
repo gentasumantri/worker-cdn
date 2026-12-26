@@ -11,8 +11,8 @@ function edgeCache(ttl, notFoundTtl = -1) {
 }
 
 const LOGGED_STATUSES = new Set([403, 429])
-// Origin stays until the Worker sets CORS headers itself; the bucket answers CORS for now.
-const FORWARDED_HEADERS = ["Range", "If-None-Match", "If-Modified-Since", "If-Range", "Accept-Encoding", "Origin"]
+// Origin is not forwarded: the Worker answers CORS itself, and a bucket CORS answer would vary per Origin.
+const FORWARDED_HEADERS = ["Range", "If-None-Match", "If-Modified-Since", "If-Range", "Accept-Encoding"]
 
 function forwardedHeaders(source) {
   const headers = new Headers()

@@ -359,9 +359,9 @@ describe("s3 driver", () => {
       "If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT",
       "If-Range": '"abc"',
       "Accept-Encoding": "gzip",
-      Origin: "https://app.example.com",
     }
     const denied = {
+      Origin: "https://app.example.com",
       Cookie: "session=1",
       Authorization: "Bearer t",
       Referer: "https://app.example.com/page",

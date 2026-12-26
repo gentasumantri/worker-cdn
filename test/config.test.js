@@ -27,6 +27,11 @@ describe("cloudflare.config.ts via cf deploy --dry-run", () => {
     ["s3 without STORAGE_HOSTNAME", { STORAGE_DRIVER: "s3" }, /STORAGE_HOSTNAME/],
     ["path style without STORAGE_BUCKET", { ...s3, STORAGE_FORCE_PATH_STYLE: "true" }, /STORAGE_BUCKET/],
     ["invalid STORAGE_FORCE_PATH_STYLE", { ...s3, STORAGE_FORCE_PATH_STYLE: "yes" }, /STORAGE_FORCE_PATH_STYLE/],
+    ["CORS_ORIGINS wildcard", { ...s3, CORS_ORIGINS: "*" }, /CORS_ORIGINS/],
+    ["CORS_ORIGINS trailing slash", { ...s3, CORS_ORIGINS: "https://app.example.com/" }, /CORS_ORIGINS/],
+    ["CORS_ORIGINS with a path", { ...s3, CORS_ORIGINS: "https://app.example.com/app" }, /CORS_ORIGINS/],
+    ["CORS_ORIGINS non-http scheme", { ...s3, CORS_ORIGINS: "ftp://app.example.com" }, /CORS_ORIGINS/],
+    ["CORS_ORIGINS one bad entry in a list", { ...s3, CORS_ORIGINS: "https://app.example.com, *" }, /CORS_ORIGINS/],
   ]
   for (const [name, env, message] of rejected) {
     test(`fails: ${name}`, () => {
@@ -41,6 +46,11 @@ describe("cloudflare.config.ts via cf deploy --dry-run", () => {
     ["s3 path style", { ...s3, STORAGE_FORCE_PATH_STYLE: "true", STORAGE_BUCKET: "my-bucket" }],
     ["s3 path style explicitly off", { ...s3, STORAGE_FORCE_PATH_STYLE: "false" }],
     ["s3 all public", { ...s3, PUBLIC_PATH_PREFIX: "*" }],
+    [
+      "CORS_ORIGINS list with spaces and a port",
+      { ...s3, CORS_ORIGINS: "https://app.example.com , http://localhost:3333" },
+    ],
+    ["CORS_ORIGINS empty means unset", { ...r2, CORS_ORIGINS: "" }],
     ["r2", r2],
     ["r2 all public", { ...r2, PUBLIC_PATH_PREFIX: "*" }],
   ]

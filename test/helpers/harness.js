@@ -27,11 +27,14 @@ export function createScenario(
     bucketStatus,
     prefix = "public",
     ttl,
+    cors,
+    bucketHeaders = {},
   } = {},
 ) {
   const scenario = { driver, bucketCalls: [], puts: [], cacheHits: 0, waiting: [] }
   const env = { STORAGE_DRIVER: driver, PUBLIC_PATH_PREFIX: prefix }
   if (ttl !== undefined) env.PUBLIC_CACHE_TTL = String(ttl)
+  if (cors !== undefined) env.CORS_ORIGINS = cors
   const realFetch = globalThis.fetch
   const hadCaches = Object.getOwnPropertyDescriptor(globalThis, "caches")
   const ctx = { waitUntil: (p) => scenario.waiting.push(p) }
@@ -59,13 +62,14 @@ export function createScenario(
         call.status = status
         return new Response(body, { status, headers: extra })
       }
-      if (bucketStatus) return respond(bucketStatus, "<Error/>")
-      if (!bytes) return respond(404, "<Error/>")
+      if (bucketStatus) return respond(bucketStatus, "<Error/>", bucketHeaders)
+      if (!bytes) return respond(404, "<Error/>", bucketHeaders)
       const common = {
         "Content-Type": "application/octet-stream",
         ETag: '"abc"',
         Expires: "Thu, 01 Jan 2099 00:00:00 GMT",
         "Cache-Control": "max-age=60",
+        ...bucketHeaders,
       }
       const match = /^bytes=(\d+)-(\d*)$/.exec(headers.get("range") ?? "")
       if (match) {
@@ -93,6 +97,7 @@ export function createScenario(
       },
     }
     const store = new Map()
+    scenario.store = store
     Object.defineProperty(globalThis, "caches", {
       configurable: true,
       value: {

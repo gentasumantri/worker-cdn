@@ -19,6 +19,18 @@ if (forcePathStyle !== "true" && forcePathStyle !== "false") {
   fail(`STORAGE_FORCE_PATH_STYLE must be "true" or "false", got ${JSON.stringify(forcePathStyle)}`)
 }
 
+const corsOrigins = process.env.CORS_ORIGINS?.trim()
+for (const entry of corsOrigins ? corsOrigins.split(",") : []) {
+  const origin = entry.trim()
+  let parsed: URL | undefined
+  try {
+    parsed = new URL(origin)
+  } catch {}
+  if (!parsed || parsed.origin !== origin || !/^https?:$/.test(parsed.protocol)) {
+    fail(`CORS_ORIGINS must list exact origins such as https://app.example.com, got ${JSON.stringify(origin)}`)
+  }
+}
+
 const bucket = process.env.STORAGE_BUCKET
 const publicPrefix = process.env.PUBLIC_PATH_PREFIX
 const hasPublicRoute = Boolean(publicPrefix)
@@ -55,6 +67,7 @@ export default defineConfig({
       STORAGE_DRIVER: bindings.text(driver),
       PUBLIC_PATH_PREFIX: fromBuildEnv("PUBLIC_PATH_PREFIX"),
       PUBLIC_CACHE_TTL: fromBuildEnv("PUBLIC_CACHE_TTL"),
+      CORS_ORIGINS: corsOrigins ? bindings.text(corsOrigins) : undefined,
       ...(driver === "s3" ? s3Env : r2Env),
     },
     // Invocation logs and traces record full URLs, which carry link signatures on private paths.

@@ -26,6 +26,7 @@ describe("s3 driver against Garage", () => {
           STORAGE_FORCE_PATH_STYLE: "true",
           STORAGE_BUCKET: storage.bucket,
           PUBLIC_PATH_PREFIX: "public",
+          CORS_ORIGINS: "https://app.example.com",
         },
       })
     } catch (error) {
@@ -121,5 +122,25 @@ describe("s3 driver against Garage", () => {
       assert.equal(response.headers.get("cache-control"), "no-store")
     }
     assert.equal(worker.logs.length, before)
+  })
+
+  test("cross-origin Range from a listed origin is readable, an unlisted origin gets no allow header", async () => {
+    const path = cdnPath(await storage.presign("private/a.bin"))
+    for (const target of ["/public/a.bin", path]) {
+      const allowed = await worker.fetch(target, {
+        headers: { Range: "bytes=10-19", Origin: "https://app.example.com" },
+      })
+      assert.equal(allowed.status, 206, target)
+      assert.deepEqual(await bytes(allowed), BODY.slice(10, 20))
+      assert.equal(allowed.headers.get("access-control-allow-origin"), "https://app.example.com", target)
+      assert.match(allowed.headers.get("access-control-expose-headers"), /Content-Range/, target)
+      assert.equal(allowed.headers.get("content-range"), "bytes 10-19/300", target)
+
+      const denied = await worker.fetch(target, {
+        headers: { Range: "bytes=10-19", Origin: "https://evil.example.com" },
+      })
+      await denied.arrayBuffer()
+      assert.equal(denied.headers.get("access-control-allow-origin"), null, target)
+    }
   })
 })
