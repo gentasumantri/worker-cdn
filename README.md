@@ -149,6 +149,7 @@ client gets 502). Use the Worker dashboard for request counts and error rates.
 ```bash
 npm install       # also installs the pre-commit hook
 npm test          # unit tests for both drivers
+npm run test:integration  # the Worker in workerd against a local S3 server (Garage, needs Docker) and the R2 simulator
 npm run lint      # ESLint
 npm run check     # formatting
 npm run dev       # local Worker

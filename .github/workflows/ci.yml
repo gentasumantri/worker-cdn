@@ -26,6 +26,18 @@ jobs:
       - run: npm run check
       - run: npm test
 
+  # The Worker in workerd against a throwaway local S3 server (Garage) in Docker, so CI never calls Backblaze.
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run test:integration
+
   gitleaks:
     runs-on: ubuntu-latest
     steps:
