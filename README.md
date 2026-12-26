@@ -100,6 +100,28 @@ name as a Worker secret.
 Set **Caching > Configuration > Browser Cache TTL** to **Respect Existing Headers** on every zone that serves the
 Worker. Any other value can make browsers keep private files after their link expires.
 
+## Apps and environments
+
+Deploy one Worker per app per environment (for example `studio-cdn-dev`, `studio-cdn-stg`, `studio-cdn-prod`), each with
+its own bucket, read-only key, CDN host and vars. One app's or one environment's traffic, caps and secrets never touch
+another's, and Cloudflare bills Workers per account, not per Worker.
+
+Checklist for a new app or environment:
+
+1. Create a private bucket for it (see Bucket), with caps and alerts on Backblaze.
+2. Create a read-only key for the Worker, scoped to the public prefix. The app keeps its own key for presigning and
+   uploads.
+3. Create the Worker in Workers Builds from this repo (see Deployment), with `WORKER_NAME` and the vars. Set
+   `CORS_ORIGINS` to the app's origins in that environment before the first deploy, otherwise `fetch()` from the app
+   fails.
+4. Set the secret (`STORAGE_SECRET_ACCESS_KEY` or `SIGNING_KEY`), then add a custom domain to the Worker. Check the
+   zone's Browser Cache TTL (see Zone).
+5. If browsers upload straight to the bucket, add a bucket CORS rule for `PUT` from the app's origins. Downloads need no
+   bucket CORS rule.
+6. In the app, set the CDN base URL and build links as described in App integration. Unit-test the link rewrite.
+7. After the first deploy, open a public file, a private link, and one `fetch()` flow (for example a multi-file
+   download) in the browser.
+
 ## Deployment
 
 ### Workers Builds
@@ -128,9 +150,15 @@ Add `-- --secrets-file .secrets.env` on the first deploy to upload secrets. Keep
 
 - Public files: link `https://<cdn>/<prefix>/<key>`. Never overwrite a public key: put a content hash or a version in
   it, because the edge and browsers keep a copy for the full TTL.
-- Private files, `s3`: presign `GET` against the bucket, then replace the bucket base URL (`https://<bucket host>`, or
-  `https://<host>/<bucket>` with path style) with `https://<cdn>`. The same link also works for `HEAD`: the Worker sends
-  it to the bucket as `GET`.
+- Private files, `s3`: presign `GET` against the bucket, then replace the bucket base URL with `https://<cdn>`. The same
+  link also works for `HEAD`: the Worker sends it to the bucket as `GET`. The base URL depends on
+  `STORAGE_FORCE_PATH_STYLE`, which must match how the app presigns:
+  - `false` (default, Backblaze B2, AWS S3): `https://<bucket>.<host>`.
+  - `true` (MinIO, Garage, and others): `https://<host>/<bucket>`.
+  - Keep the rest of the URL byte for byte: do not decode, re-encode or reorder the path or the query, or the signature
+    fails.
+  - Example: `https://<bucket>.s3.us-west-004.backblazeb2.com/photos/a.jpg?X-Amz-Algorithm=...&X-Amz-Signature=...`
+    becomes `https://<cdn>/photos/a.jpg?X-Amz-Algorithm=...&X-Amz-Signature=...`.
 - Private files, `r2`: sign the URL-encoded path with `SIGNING_KEY`:
 
 ```ts
@@ -145,6 +173,10 @@ function signUrl(path: string, ttlSeconds = 900) {
 
 Round the signing time or `exp` (e.g. to the hour) so users share edge cache hits. Uploads bypass the Worker: presign
 `PUT` against the bucket directly.
+
+App tests can keep using a local S3 server without the Worker. The Worker's side of the contract above is tested in this
+repo against a real S3 server, so an app only needs a unit test that its link rewrite follows these rules. The dev and
+staging Workers cover the deployed setup.
 
 To remove a file from the edge cache (a wrong upload, a takedown), delete it from the bucket, then purge it in
 **Caching > Configuration > Purge Cache** of the zone that runs the Worker:
