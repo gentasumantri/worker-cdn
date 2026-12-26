@@ -6,17 +6,34 @@ import { CONTENT, createScenario } from "./helpers/harness.js"
 const SECRET_URL = "https://bucket.example.com/private/a.bin?X-Amz-Signature=abc&X-Amz-Credential=AKIADUMMY"
 const SECURITY = ["X-Content-Type-Options", "Content-Security-Policy", "Cross-Origin-Resource-Policy"]
 const tick = () => new Promise((resolve) => setImmediate(resolve))
+const CAP_MS = 15_000
+const realSetTimeout = globalThis.setTimeout
+const realClearTimeout = globalThis.clearTimeout
+
+function capped(promise) {
+  return new Promise((resolve) => {
+    const timer = realSetTimeout(() => resolve(undefined), CAP_MS)
+    promise.then(
+      (value) => (realClearTimeout(timer), resolve({ value })),
+      (error) => (realClearTimeout(timer), resolve({ error })),
+    )
+  })
+}
 
 let current
 let logged
 let realError
+let pending
 beforeEach(() => {
   logged = []
+  pending = []
   realError = console.error
   console.error = (...args) => logged.push(args)
   mock.timers.enable({ apis: ["setTimeout"] })
 })
-afterEach(() => {
+afterEach(async () => {
+  mock.timers.tick(60_000)
+  await Promise.all(pending.map((run) => capped(run)))
   mock.timers.reset()
   console.error = realError
   current?.restore()
@@ -25,16 +42,19 @@ afterEach(() => {
 function withBucket(bucketFetch) {
   current = createScenario("s3")
   current.fetchCalls = 0
+  current.bucketCalled = new Promise((resolve) => (current.markCalled = resolve))
   globalThis.fetch = (...args) => {
     current.fetchCalls++
+    current.markCalled()
     return bucketFetch(...args)
   }
   return current
 }
 
 async function untilBucketCalled(s) {
-  for (let i = 0; i < 50 && s.fetchCalls === 0; i++) await tick()
-  assert.equal(s.fetchCalls, 1, "Worker never called the bucket")
+  const reached = await capped(s.bucketCalled)
+  assert.ok(reached, "Worker never called the bucket")
+  assert.equal(s.fetchCalls, 1, "Worker called the bucket once")
 }
 
 function abortable(signal, onAbort) {
@@ -43,18 +63,11 @@ function abortable(signal, onAbort) {
 
 const hangingFetch = (_input, init) => new Promise((_resolve, reject) => abortable(init?.signal, reject))
 
-async function settle(promise) {
-  let state
-  promise.then(
-    (value) => (state = { value }),
-    (error) => (state = { error }),
-  )
-  for (let i = 0; i < 50 && !state; i++) await tick()
-  return state
-}
+const settle = capped
 
 function start(s, path, init = {}) {
   const run = s.request(worker, path, init)
+  pending.push(run)
   return run
 }
 
