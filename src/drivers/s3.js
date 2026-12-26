@@ -23,21 +23,45 @@ function forwardedHeaders(source) {
   return headers
 }
 
+const HEADERS_TIMEOUT_MS = 10_000
+
+function logBucketError(status, path, code, message) {
+  console.error("bucket error", { status, path, code, message })
+}
+
+// The timer stops once headers arrive, so a large file that streams slowly is never cut off.
+async function fetchWithHeadersTimeout(input, init) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), HEADERS_TIMEOUT_MS)
+  try {
+    return await fetch(input, { ...init, signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 // Logs the bucket's error code (e.g. a Backblaze cap) without the request URL, which may carry a signature.
 async function fetchBucket(input, init, pathname) {
-  const response = await fetch(input, init)
+  let response
+  try {
+    response = await fetchWithHeadersTimeout(input, init)
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      logBucketError(504, pathname, "Timeout", `No response headers within ${HEADERS_TIMEOUT_MS} ms`)
+      return new Response("Gateway Timeout", { status: 504 })
+    }
+    // A fetch error message can quote the full URL, signature included.
+    const message = String(error?.message ?? error).replace(/\?\S*/g, "")
+    logBucketError(502, pathname, error?.name, message)
+    return new Response("Bad Gateway", { status: 502 })
+  }
   if (LOGGED_STATUSES.has(response.status) || response.status >= 500) {
     const body = await response
       .clone()
       .text()
       .catch(() => "")
     const field = (name) => new RegExp(`<${name}>([^<]*)</${name}>`).exec(body)?.[1]
-    console.error("bucket error", {
-      status: response.status,
-      path: pathname,
-      code: field("Code"),
-      message: field("Message"),
-    })
+    logBucketError(response.status, pathname, field("Code"), field("Message"))
   }
   return response
 }

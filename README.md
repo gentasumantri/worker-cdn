@@ -20,6 +20,7 @@ Paths under `PUBLIC_PATH_PREFIX` are public. Everything else needs a signed link
 | Private | Success cached only until the link expires (`private`).                                   |
 | Private | Unsigned or expired link: 403 from the Worker, `no-store`, the bucket is never called.    |
 | Errors  | Any other error is never cached (`no-store`).                                             |
+| Errors  | `s3` bucket sends no response headers within 10 seconds: 504. Connection fails: 502.      |
 
 `PUBLIC_PATH_PREFIX=<prefix>` makes `/<prefix>/*` public, `*` makes every path public, unset makes nothing public. Both
 drivers support `Range` and `HEAD`. Paths ending in `/` return 404.
@@ -140,8 +141,8 @@ Browsers that already hold a public file keep it until `PUBLIC_CACHE_TTL` ends.
 
 Invocation logs and traces are off, because they record full URLs and private URLs carry signatures. The Worker logs
 only failed bucket calls, with the status, the path, and the bucket's error code and message: 403, 429 and 5xx from an
-`s3` bucket, and any R2 error except an unsatisfiable range (the client gets 502). Use the Worker dashboard for request
-counts and error rates.
+`s3` bucket, an `s3` timeout (504) or failed connection (502), and any R2 error except an unsatisfiable range (the
+client gets 502). Use the Worker dashboard for request counts and error rates.
 
 ## Development
 
